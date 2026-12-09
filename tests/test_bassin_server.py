@@ -305,6 +305,26 @@ class BassinServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(headers.get('Cache-Control'), 'no-store')
 
+    def test_sv2_channel_limit_config_keys_allowed_and_validated(self):
+        headers = self.auth_headers({'Content-Type': 'application/json', 'X-Bassin-Config': '1'})
+        cfg = {
+            'btcd': [{'url': '10.21.21.8:8332', 'auth': 'u', 'pass': 'p', 'notify': True}],
+            'sv2url': ['0.0.0.0:3336'],
+            'sv2_authority_key': '/sv2/sv2_authority.key',
+            'sv2_static_key': '/sv2/sv2_static.key',
+            'sv2_max_channels': 8192,
+            'sv2_max_source_channels': 1024,
+        }
+        status, _, body = self.request('PUT', '/api/config', body=json.dumps(cfg), headers=headers)
+        self.assertEqual(status, 200, body)
+        saved = json.loads(self.config_file.read_text())
+        self.assertEqual(saved['sv2_max_channels'], 8192)
+        self.assertEqual(saved['sv2_max_source_channels'], 1024)
+
+        bad_cfg = {**cfg, 'sv2_max_channels': -1}
+        status, _, _ = self.request('PUT', '/api/config', body=json.dumps(bad_cfg), headers=headers)
+        self.assertEqual(status, 400)
+
 
 if __name__ == '__main__':
     unittest.main()

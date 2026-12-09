@@ -73,7 +73,7 @@ export type ValidateConfigOptions = {
 export function validateConfig(config: Config, options?: ValidateConfigOptions): string[] {
   const errors: string[] = [];
   const positive = ['mindiff', 'startdiff', 'blockpoll', 'update_interval'];
-  for (const key of [...positive, 'maxdiff', 'highdiff', 'maxclients', 'maxusers', 'maxsendqueue', 'dropidle']) {
+  for (const key of [...positive, 'maxdiff', 'highdiff', 'maxclients', 'maxusers', 'maxsendqueue', 'dropidle', 'sv2_max_channels', 'sv2_max_source_channels']) {
     const value = config[key];
     if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < (positive.includes(key) ? 1 : 0))) errors.push(`${key} must be a whole number ${positive.includes(key) ? 'greater than zero' : 'of zero or more'}.`);
   }

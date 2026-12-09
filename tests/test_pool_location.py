@@ -205,11 +205,33 @@ class PoolLocationTest(unittest.TestCase):
             self.assertEqual(info['jdEnabled'], True)
             self.assertEqual(info['authorityPubkey'], key2)
             self.assertEqual(info['ephemeralKeys'], False)
+            self.assertEqual(info['maxChannels'], 4096)
+            self.assertEqual(info['maxSourceChannels'], 512)
+            # Custom SV2 channel limits propagate and derive per-source default (max(max/8, 256)).
+            scaled = m.resolve_sv2({**cfg, 'sv2_max_channels': 8192}, log)
+            self.assertEqual(scaled['maxChannels'], 8192)
+            self.assertEqual(scaled['maxSourceChannels'], 1024)
+            custom = m.resolve_sv2({**cfg, 'sv2_max_channels': 1024, 'sv2_max_source_channels': 300}, log)
+            self.assertEqual(custom['maxChannels'], 1024)
+            self.assertEqual(custom['maxSourceChannels'], 300)
             # Missing persistent key paths flags ephemeralKeys=True.
             self.assertEqual(m.resolve_sv2({'sv2url': '0.0.0.0:3336'}, log)['ephemeralKeys'], True)
             # Disabled SV2 publishes disabled metadata without scanning keys.
             disabled = m.resolve_sv2({'btcd': []}, log)
             self.assertEqual(disabled['enabled'], False)
             self.assertIsNone(disabled['authorityPubkey'])
+
+    def test_resolve_block_height_and_failover(self):
+        def rpc(node, method):
+            self.assertEqual(method, 'getblockcount')
+            if node.get('offline'):
+                raise OSError('down')
+            return node.get('height')
+
+        block = m.resolve_block({'btcd': [{'offline': True}, {'height': 925409}]}, rpc_call=rpc)
+        self.assertEqual(block['tipHeight'], 925409)
+        self.assertEqual(block['miningBlock'], 925410)
+        self.assertIsNone(m.resolve_block({'btcd': [{'height': -1}, {'height': True}, {'height': 'bad'}]}, rpc_call=rpc))
+        self.assertIsNone(m.resolve_block(None, rpc_call=rpc))
 
 if __name__ == '__main__': unittest.main()

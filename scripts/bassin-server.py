@@ -29,6 +29,7 @@ ALLOWED_EDIT_KEYS = frozenset({
     'dropidle', 'update_interval', 'nonce1length', 'nonce2length',
     'maxclients', 'maxusers', 'maxsubclients', 'maxsendqueue', 'reconnect',
     'serverurl', 'sv2url', 'sv2jdurl', 'sv2_authority_key', 'sv2_static_key',
+    'sv2_max_channels', 'sv2_max_source_channels',
     'zmqblock', 'blockpoll', 'ipcmining', 'btcd',
 })
 BLOCKED_KEYS = frozenset({'donation', 'btcaddress', 'logdir', 'proxy', 'redirecturl'})
@@ -214,7 +215,10 @@ def validate_config(config):
         return ['Configuration must be a JSON object.']
     errors = []
     positive = ('mindiff', 'startdiff', 'blockpoll', 'update_interval')
-    non_negative = ('maxdiff', 'highdiff', 'maxclients', 'maxusers', 'maxsendqueue', 'dropidle')
+    non_negative = (
+        'maxdiff', 'highdiff', 'maxclients', 'maxusers', 'maxsendqueue', 'dropidle',
+        'sv2_max_channels', 'sv2_max_source_channels',
+    )
     for key in positive:
         if key in config and (not is_safe_int(config[key]) or config[key] < 1):
             errors.append(f'{key} must be a whole number greater than zero.')
@@ -360,6 +364,7 @@ class AppState:
         self.config_token = (config_token or '').strip()
         self.location_output = self.www_dir / 'pool/location.json'
         self.sv2_output = self.www_dir / 'pool/sv2.json'
+        self.block_output = self.www_dir / 'pool/block.json'
         self.log_file = self.www_dir / 'ckpool.log'
         self.interval = max(60, interval)
         self.config_lock = threading.Lock()
@@ -378,6 +383,19 @@ class AppState:
             pass
         return sv2
 
+    def refresh_block(self, config=None):
+        if config is None:
+            try:
+                config = pool_location.read_json(self.config_file)
+            except (OSError, ValueError):
+                config = None
+        block = pool_location.resolve_block(config) if isinstance(config, dict) else None
+        try:
+            pool_location.publish(self.block_output, block)
+        except OSError:
+            pass
+        return block
+
     def refresh_all(self):
         config = None
         try:
@@ -391,6 +409,7 @@ class AppState:
             pool_location.publish(self.sv2_output, sv2)
         except OSError:
             pass
+        self.refresh_block(config)
         location = None
         if config is not None:
             try:
@@ -418,13 +437,22 @@ class AppState:
                     sv2 = self.refresh_sv2()
                     if sv2['authorityPubkey']:
                         break
-            if self.refresh_event.wait(self.interval):
-                self.refresh_event.clear()
-                # Wait briefly for CKPool supervisor to reload and log any new SV2 authority pubkey.
-                for delay in (2, 4, 6):
-                    if self.stop_event.wait(delay):
-                        return
-                    self.refresh_sv2()
+            elapsed = 0
+            while elapsed < self.interval:
+                step = min(60, self.interval - elapsed)
+                if self.refresh_event.wait(step):
+                    self.refresh_event.clear()
+                    # Wait briefly for CKPool supervisor to reload and log any new SV2 authority pubkey.
+                    for delay in (2, 4, 6):
+                        if self.stop_event.wait(delay):
+                            return
+                        self.refresh_sv2()
+                    break
+                if self.stop_event.is_set():
+                    return
+                elapsed += step
+                if elapsed < self.interval:
+                    self.refresh_block()
 
 
 def is_non_negative_num(value):

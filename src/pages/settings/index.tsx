@@ -93,7 +93,8 @@ const fields: FieldSpec[] = [
 		default: 0,
 		min: 0,
 		unit: 'sec',
-		description: 'Disconnect miners after this many idle seconds. Set to 0 to keep idle miners connected.',
+		description:
+			'Disconnect idle Stratum V1 miners or close idle Stratum V2 channels (CloseChannel) after this many seconds. Set to 0 to disable. Unresponsive connections with unacknowledged work close automatically after 2 minutes.',
 	},
 	{
 		key: 'update_interval',
@@ -226,7 +227,7 @@ export default function SettingsPage() {
 	)
 	const showSv2 = search
 		? search.split(/\s+/).every((word) =>
-				'stratum v2 sv2 sv2url sv2jdurl noise encryption job declaration jds authority static key keys persistent 3336 3337 3457 3458'.includes(
+				'stratum v2 sv2 sv2url sv2jdurl sv2_max_channels sv2_max_source_channels channels source limits cap noise encryption job declaration jds authority static key keys persistent 3336 3337 3457 3458'.includes(
 					word,
 				),
 			)

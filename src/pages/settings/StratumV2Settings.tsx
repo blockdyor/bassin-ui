@@ -1,6 +1,7 @@
 import {Button} from '@/components/ui/button'
 import {normalizeUrlList, type Config} from '@/helpers/config'
 import {BASSIN_STRATUM_PORT, BASSIN_SV2_JD_PORT, BASSIN_SV2_PORT} from '@/helpers/constants'
+import {SV2_DEFAULT_MAX_CHANNELS, SV2_DEFAULT_MIN_SOURCE_CHANNELS} from '@/helpers/sv2'
 import InputField from './InputField'
 import Toggle from './Toggle'
 
@@ -31,6 +32,13 @@ export default function StratumV2Settings({config, disabled, onChange, onPatch}:
 	const staticKey = typeof config.sv2_static_key === 'string' ? config.sv2_static_key : ''
 	const missingPersistentKeys = anySv2 && (!authorityKey.trim() || !staticKey.trim())
 	const hasIpc = typeof config.ipcmining === 'string' && config.ipcmining.trim().length > 0
+	const maxChannelsVal = typeof config.sv2_max_channels === 'number' ? config.sv2_max_channels : ''
+	const maxSourceVal = typeof config.sv2_max_source_channels === 'number' ? config.sv2_max_source_channels : ''
+	const effectiveMaxChannels =
+		typeof config.sv2_max_channels === 'number' && config.sv2_max_channels > 0
+			? config.sv2_max_channels
+			: SV2_DEFAULT_MAX_CHANNELS
+	const defaultSourceChannels = Math.max(Math.floor(effectiveMaxChannels / 8), SV2_DEFAULT_MIN_SOURCE_CHANNELS)
 
 	return (
 		<div className='space-y-6'>
@@ -123,7 +131,7 @@ export default function StratumV2Settings({config, disabled, onChange, onPatch}:
 				</div>
 				<p className='text-[13px] text-white/60'>
 					Allows SV2 Job Declaration clients to propose custom block templates (default container port 3337, published
-					on host port {BASSIN_SV2_JD_PORT}).
+					on host port {BASSIN_SV2_JD_PORT}). Solo donation settings are not deducted from declared jobs.
 				</p>
 				{jdEnabled && !hasIpc && (
 					<p role='status' className='text-xs text-amber-200 bg-amber-400/10 rounded-lg p-3'>
@@ -168,8 +176,9 @@ export default function StratumV2Settings({config, disabled, onChange, onPatch}:
 				</div>
 				<p className='text-[13px] text-white/60'>
 					CKPool creates missing Noise keys automatically on first start. Store them in the private{' '}
-					<code className='font-mono'>/sv2</code> mount so the authority public key survives container restarts. Never
-					place private keys under <code className='font-mono'>/www</code>.
+					<code className='font-mono'>/sv2</code> mount so the authority public key survives container restarts. CKPool
+					1.9+ requires key files to be regular files owned by UID 1000 with mode <code className='font-mono'>0600</code>{' '}
+					or stricter. Never place private keys under <code className='font-mono'>/www</code>.
 				</p>
 				{missingPersistentKeys && (
 					<p role='status' className='text-xs text-amber-200 bg-amber-400/10 rounded-lg p-3'>
@@ -218,6 +227,79 @@ export default function StratumV2Settings({config, disabled, onChange, onPatch}:
 				<p className='text-[12px] text-white/50'>
 					Version rolling for SV2 allows all BIP323 bits (<code className='font-mono'>1fffffe0</code>) unless{' '}
 					<code className='font-mono'>version_mask</code> in Mining is set to <code className='font-mono'>0</code>.
+				</p>
+			</div>
+
+			<div className='border-t border-white/20 pt-5 space-y-4'>
+				<div>
+					<h4 className='font-outfit text-base'>Channel Limits</h4>
+					<p className='text-[13px] text-white/60 mt-1'>
+						Limit open SV2 mining channels globally and per source address (IPv4 address or IPv6 /64). Raise the
+						per-source cap if a large mining farm or proxy connects from a single address. Each connection is capped at
+						256 channels.
+					</p>
+				</div>
+				<div className='space-y-3'>
+					<div className='flex justify-between gap-4 items-center'>
+						<div>
+							<label htmlFor='sv2-max-channels' className='text-[14px] text-white'>
+								Max SV2 Channels
+							</label>
+							<div className='my-1'>
+								<span className='text-[12px] text-white/50 bg-[#26343d] px-1 rounded-sm'>sv2_max_channels</span>
+							</div>
+						</div>
+						<InputField
+							id='sv2-max-channels'
+							className='max-w-[45%] sm:max-w-[200px]'
+							type='number'
+							min={0}
+							step={1}
+							disabled={disabled}
+							placeholder={String(SV2_DEFAULT_MAX_CHANNELS)}
+							value={maxChannelsVal}
+							onChange={(e) => {
+								if (e.target.value === '') {
+									onChange('sv2_max_channels', undefined)
+									return
+								}
+								const parsed = Number(e.target.value)
+								if (Number.isFinite(parsed)) onChange('sv2_max_channels', parsed)
+							}}
+						/>
+					</div>
+					<div className='flex justify-between gap-4 items-center'>
+						<div>
+							<label htmlFor='sv2-max-source-channels' className='text-[14px] text-white'>
+								Max Channels per Source
+							</label>
+							<div className='my-1'>
+								<span className='text-[12px] text-white/50 bg-[#26343d] px-1 rounded-sm'>sv2_max_source_channels</span>
+							</div>
+						</div>
+						<InputField
+							id='sv2-max-source-channels'
+							className='max-w-[45%] sm:max-w-[200px]'
+							type='number'
+							min={0}
+							step={1}
+							disabled={disabled}
+							placeholder={String(defaultSourceChannels)}
+							value={maxSourceVal}
+							onChange={(e) => {
+								if (e.target.value === '') {
+									onChange('sv2_max_source_channels', undefined)
+									return
+								}
+								const parsed = Number(e.target.value)
+								if (Number.isFinite(parsed)) onChange('sv2_max_source_channels', parsed)
+							}}
+						/>
+					</div>
+				</div>
+				<p className='text-[12px] text-white/50'>
+					Leave empty or set to <code className='font-mono'>0</code> to use CKPool defaults ({SV2_DEFAULT_MAX_CHANNELS}{' '}
+					total, {defaultSourceChannels} per source).
 				</p>
 			</div>
 		</div>

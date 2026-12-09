@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
+import {parsePoolBlock} from '../src/helpers/block.ts'
 import {defaultConfig, normalizeUrlList, validateConfig} from '../src/helpers/config.ts'
 import {parsePoolStatus} from '../src/helpers/status.ts'
 import {formatSv2Url, parsePoolSv2} from '../src/helpers/sv2.ts'
@@ -50,6 +51,13 @@ test('parsePoolSv2 validates public SV2 metadata and rejects malformed pubkeys',
 		ephemeralKeys: false,
 	}
 	assert.deepEqual(parsePoolSv2(valid), valid)
+	assert.deepEqual(parsePoolSv2({...valid, maxChannels: 8192, maxSourceChannels: 1024}), {
+		...valid,
+		maxChannels: 8192,
+		maxSourceChannels: 1024,
+	})
+	assert.equal(parsePoolSv2({...valid, maxChannels: 0}), null)
+	assert.equal(parsePoolSv2({...valid, maxSourceChannels: -1}), null)
 	assert.equal(parsePoolSv2({...valid, authorityPubkey: null})?.authorityPubkey, null)
 	assert.equal(parsePoolSv2({...valid, authorityPubkey: 'bad-0OIl-key'}), null)
 	assert.equal(parsePoolSv2({...valid, enabled: 'yes'}), null)
@@ -67,6 +75,8 @@ test('validateConfig supports Stratum V2, Job Declaration, and advanced CKPool o
 		sv2jdurl: '0.0.0.0:3337',
 		sv2_authority_key: '/sv2/sv2_authority.key',
 		sv2_static_key: '/sv2/sv2_static.key',
+		sv2_max_channels: 8192,
+		sv2_max_source_channels: 1024,
 		highdiff: 100000,
 		donation: 0.5,
 		version_mask: '1fffe000',
@@ -91,6 +101,9 @@ test('validateConfig supports Stratum V2, Job Declaration, and advanced CKPool o
 		{sv2jdurl: ['bad host:3337']},
 		{sv2_authority_key: ''},
 		{sv2_static_key: '   '},
+		{sv2_max_channels: -1},
+		{sv2_max_source_channels: -5},
+		{sv2_max_channels: 1.5},
 		{donation: 0.05},
 		{donation: 100},
 		{version_mask: 'nothex'},
@@ -115,4 +128,16 @@ test('validateConfig accepts omitted RPC password when stored server-side', () =
 	assert.ok(validateConfig(masked).some((e) => e.includes('Bitcoin node 1')))
 	assert.deepEqual(validateConfig(masked, {passwordsSet: [true]}), [])
 	assert.ok(validateConfig(masked, {passwordsSet: [false]}).length > 0)
+})
+
+test('parsePoolBlock validates tipHeight and miningBlock metadata', () => {
+	assert.deepEqual(parsePoolBlock({tipHeight: 925409, miningBlock: 925410, updatedAt: 1700000000000}), {
+		tipHeight: 925409,
+		miningBlock: 925410,
+		updatedAt: 1700000000000,
+	})
+	assert.deepEqual(parsePoolBlock({tipHeight: 0, miningBlock: 1}), {tipHeight: 0, miningBlock: 1})
+	assert.equal(parsePoolBlock({tipHeight: -1, miningBlock: 1}), null)
+	assert.equal(parsePoolBlock({tipHeight: 100, miningBlock: 0}), null)
+	assert.equal(parsePoolBlock(null), null)
 })

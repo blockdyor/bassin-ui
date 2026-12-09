@@ -5,7 +5,12 @@ export interface PoolSv2Info {
 	sv2JdUrls: string[]
 	authorityPubkey: string | null
 	ephemeralKeys: boolean
+	maxChannels?: number
+	maxSourceChannels?: number
 }
+
+export const SV2_DEFAULT_MAX_CHANNELS = 4096
+export const SV2_DEFAULT_MIN_SOURCE_CHANNELS = 256
 
 const BASE58_PUBKEY_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,80}$/
 
@@ -17,6 +22,11 @@ function parseUrlList(value: unknown): string[] | null {
 		urls.push(item.trim())
 	}
 	return urls
+}
+
+function parsePositiveInt(value: unknown): number | null {
+	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) return null
+	return value
 }
 
 export function parsePoolSv2(value: unknown): PoolSv2Info | null {
@@ -31,7 +41,7 @@ export function parsePoolSv2(value: unknown): PoolSv2Info | null {
 		if (typeof data.authorityPubkey !== 'string' || !BASE58_PUBKEY_PATTERN.test(data.authorityPubkey)) return null
 		authorityPubkey = data.authorityPubkey
 	}
-	return {
+	const result: PoolSv2Info = {
 		enabled: data.enabled,
 		jdEnabled: data.jdEnabled,
 		sv2Urls,
@@ -39,6 +49,17 @@ export function parsePoolSv2(value: unknown): PoolSv2Info | null {
 		authorityPubkey,
 		ephemeralKeys: data.ephemeralKeys === true,
 	}
+	if (data.maxChannels !== undefined) {
+		const maxChannels = parsePositiveInt(data.maxChannels)
+		if (maxChannels === null) return null
+		result.maxChannels = maxChannels
+	}
+	if (data.maxSourceChannels !== undefined) {
+		const maxSourceChannels = parsePositiveInt(data.maxSourceChannels)
+		if (maxSourceChannels === null) return null
+		result.maxSourceChannels = maxSourceChannels
+	}
+	return result
 }
 
 export function formatSv2Url(host: string, port: number, authorityPubkey?: string | null): string {

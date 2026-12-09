@@ -27,6 +27,8 @@ BGEO_HEADER = struct.Struct('>4sIIII')
 BGEO_COORD = struct.Struct('>hh')
 BGEO_V4 = struct.Struct('>IH')
 BGEO_V6 = struct.Struct('>QH')
+SV2_DEFAULT_MAX_CHANNELS = 4096
+SV2_DEFAULT_MIN_SOURCE_CHANNELS = 256
 SV2_PUBKEY_RE = re.compile(
     r'SV2 authority URL path \(stratum2\+tcp://<host>:<port>/([1-9A-HJ-NP-Za-km-z]{32,80})\)(\s+\[new/ephemeral material\])?'
 )
@@ -281,16 +283,52 @@ def extract_sv2_pubkey(log_path):
     return pubkey, ephemeral
 
 
+def resolve_block(config, rpc_call=rpc):
+    """Query the local Bitcoin node for current chain tip so Insights can display the block being mined."""
+    if not isinstance(config, dict):
+        return None
+    for node in config.get('btcd', []):
+        try:
+            height = rpc_call(node, 'getblockcount')
+            if type(height) is int and height >= 0:
+                return {
+                    'tipHeight': height,
+                    'miningBlock': height + 1,
+                    'updatedAt': int(time.time() * 1000),
+                }
+        except Exception:
+            continue
+    return None
+
+
+def resolve_sv2_limits(config):
+    raw_max = config.get('sv2_max_channels') if isinstance(config, dict) else None
+    max_channels = raw_max if type(raw_max) is int and raw_max > 0 else SV2_DEFAULT_MAX_CHANNELS
+    raw_source = config.get('sv2_max_source_channels') if isinstance(config, dict) else None
+    default_source = max(max_channels // 8, SV2_DEFAULT_MIN_SOURCE_CHANNELS)
+    max_source_channels = raw_source if type(raw_source) is int and raw_source > 0 else default_source
+    return max_channels, max_source_channels
+
+
 def resolve_sv2(config, log_path):
     """Publish only public Stratum V2 endpoint metadata; never read or expose private keys."""
+    max_channels, max_source_channels = resolve_sv2_limits(config)
     if not isinstance(config, dict):
-        return {'enabled': False, 'jdEnabled': False, 'sv2Urls': [], 'sv2JdUrls': [], 'authorityPubkey': None, 'ephemeralKeys': False}
+        return {
+            'enabled': False, 'jdEnabled': False, 'sv2Urls': [], 'sv2JdUrls': [],
+            'authorityPubkey': None, 'ephemeralKeys': False,
+            'maxChannels': max_channels, 'maxSourceChannels': max_source_channels,
+        }
     sv2_urls = normalize_urls(config.get('sv2url'))
     sv2_jd_urls = normalize_urls(config.get('sv2jdurl'))
     enabled = bool(sv2_urls or sv2_jd_urls)
     jd_enabled = bool(sv2_jd_urls)
     if not enabled:
-        return {'enabled': False, 'jdEnabled': False, 'sv2Urls': [], 'sv2JdUrls': [], 'authorityPubkey': None, 'ephemeralKeys': False}
+        return {
+            'enabled': False, 'jdEnabled': False, 'sv2Urls': [], 'sv2JdUrls': [],
+            'authorityPubkey': None, 'ephemeralKeys': False,
+            'maxChannels': max_channels, 'maxSourceChannels': max_source_channels,
+        }
     pubkey, log_ephemeral = extract_sv2_pubkey(log_path)
     missing_key_paths = not (
         isinstance(config.get('sv2_authority_key'), str) and config.get('sv2_authority_key').strip()
@@ -303,6 +341,8 @@ def resolve_sv2(config, log_path):
         'sv2JdUrls': sv2_jd_urls,
         'authorityPubkey': pubkey,
         'ephemeralKeys': missing_key_paths or log_ephemeral,
+        'maxChannels': max_channels,
+        'maxSourceChannels': max_source_channels,
     }
 
 

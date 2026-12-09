@@ -7,7 +7,9 @@ import {Input} from '@/components/ui/input'
 import InfoDialog from '@/components/shared/InfoDialog'
 import PoolNotice from '@/components/PoolNotice'
 import {usePoolData} from '@/hooks/PoolContext'
+import {usePoolBlock} from '@/hooks/usePoolBlock'
 import {usePoolSv2} from '@/hooks/usePoolSv2'
+import {SV2_DEFAULT_MAX_CHANNELS, SV2_DEFAULT_MIN_SOURCE_CHANNELS} from '@/helpers/sv2'
 import {age, duration, hashrate, number} from '@/helpers/display'
 import {utcDateTime, utcTime, utcIso} from '@/helpers/time'
 import {bestShareEver} from '@/helpers/mining'
@@ -40,6 +42,9 @@ function workerDisplayName(workername: string): string {
 export default function InsightsPage() {
 	const {pool, users, chart, usersError, loading} = usePoolData()
 	const {data: sv2} = usePoolSv2()
+	const {data: block} = usePoolBlock()
+	const sv2MaxChannels = sv2?.maxChannels ?? SV2_DEFAULT_MAX_CHANNELS
+	const sv2MaxSource = sv2?.maxSourceChannels ?? Math.max(Math.floor(sv2MaxChannels / 8), SV2_DEFAULT_MIN_SOURCE_CHANNELS)
 	const [now, setNow] = useState(Date.now())
 	const [query, setQuery] = useState('')
 	const [sort, setSort] = useState('hashrate')
@@ -61,7 +66,14 @@ export default function InsightsPage() {
 	return (
 		<div className='flex flex-col gap-10 pb-26'>
 			<PoolNotice />
-			<div className='flex justify-end -mb-6 text-xs text-white/70 tabular-nums'>
+			<div className='flex items-center justify-between gap-4 flex-wrap -mb-6 text-xs text-white/70 tabular-nums'>
+				<div>
+					{block && (
+						<span aria-label='Mining block'>
+							Mining block <span className='text-[#76d9f5] font-medium'>#{block.miningBlock.toLocaleString()}</span>
+						</span>
+					)}
+				</div>
 				<time aria-label='Current UTC time' dateTime={utcIso(now)}>
 					{utcDateTime(now)}
 				</time>
@@ -181,9 +193,15 @@ export default function InsightsPage() {
 						<div className='grid grid-cols-2 md:grid-cols-4 gap-6 text-[13px]'>
 							{[
 								['SV2 clients', pool?.sv2 ? pool.sv2.clients : 0],
-								['SV2 channels', pool?.sv2 ? pool.sv2.channels : 0],
-								['JD clients', pool?.sv2 ? pool.sv2.jdclients : 0],
+								[
+									'SV2 channels',
+									`${(pool?.sv2 ? pool.sv2.channels : 0).toLocaleString()} / ${sv2MaxChannels.toLocaleString()}`,
+								],
+								['Per-source cap', sv2MaxSource.toLocaleString()],
 								['Job Declaration', pool?.sv2jd || sv2?.jdEnabled ? 'Enabled' : 'Disabled'],
+								...(pool?.sv2jd || (pool?.sv2?.jdclients ?? 0) > 0
+									? [['JD clients', pool?.sv2 ? pool.sv2.jdclients : 0]]
+									: []),
 								...(pool?.sv2jd
 									? [
 											['Declared jobs', number(pool.sv2jd.declare_ok)],
