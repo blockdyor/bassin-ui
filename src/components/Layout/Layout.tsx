@@ -16,7 +16,6 @@ export function Layout() {
 	const [isAtTop, setIsAtTop] = useState(true)
 
 	const {pathname} = useLocation()
-	const isSettingsPage = pathname.startsWith('/settings')
 
 	// Map scroll progress of <main/> to a simple fade opacity (0 -> 1 over first ~3% scroll)
 	const {scrollYProgress} = useScroll({container: mainRef})
@@ -68,8 +67,8 @@ export function Layout() {
 						// Base scroll container styles; visually hide scrollbars
 						// Reserve bottom space for the floating Dock (including safe-area for iOS bars/notches)
 						'flex-1 min-h-0 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pb-[calc(var(--dock-clearance)+env(safe-area-inset-bottom))]',
-						// Settings page is non-scrollable (content handles its own overflow), while the other pages scroll
-						isSettingsPage ? 'overflow-hidden' : 'overflow-y-auto',
+						// Short screens need outer scrolling to reach the Settings footer.
+						'overflow-y-auto',
 					)}
 				>
 					{/* Top fade right below the header - only appears when scrolled */}

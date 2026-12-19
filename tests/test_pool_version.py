@@ -45,6 +45,7 @@ class PoolVersionTest(unittest.TestCase):
                 b'#!/bin/sh\n'
                 b'sock_present=0\n'
                 b'[ -S "$TEST_IPC_SOCK" ] && sock_present=1\n'
+                b'echo "{}" > "$(dirname "$CKPOOL_VERSION_FILE")/pool.status"\n'
                 b'echo "start $$ sock=$sock_present" >> "$STARTS_LOG"\n'
                 b'trap "echo term $$ >> \\"$STARTS_LOG\\"; exit 0" TERM INT\n'
                 b'while true; do sleep 0.2; done\n'
@@ -82,10 +83,24 @@ class PoolVersionTest(unittest.TestCase):
                 self.assertEqual(len(first_lines), 1)
                 self.assertIn('sock=1', first_lines[0])
 
+                applied = output.with_name('.applied-config')
+                def check_applied():
+                    info = config.stat()
+                    expected = f'{info.st_ino}:{info.st_mtime_ns}'
+                    deadline = time.time() + 4
+                    while time.time() < deadline:
+                        if applied.exists() and json.loads(applied.read_text()) == expected:
+                            return expected
+                        time.sleep(0.1)
+                    self.fail('supervisor did not acknowledge the loaded config')
+                original = check_applied()
+
                 # Editing ckpool.conf alone must NOT restart CKPool!
                 config.write_text('{"mindiff": 2}\n', encoding='utf-8')
                 time.sleep(2.2)
                 self.assertEqual(len(starts.read_text().splitlines()), 1)
+
+                self.assertEqual(json.loads(applied.read_text()), original)
 
                 # Writing explicit .reload-trigger DOES restart CKPool cleanly.
                 trigger.write_text('1000-abc\n', encoding='utf-8')
@@ -99,6 +114,7 @@ class PoolVersionTest(unittest.TestCase):
                 self.assertGreaterEqual(sum(1 for l in lines if l.startswith('start ')), 2, lines)
                 self.assertGreaterEqual(sum(1 for l in lines if l.startswith('term ')), 1, lines)
 
+                self.assertNotEqual(check_applied(), original)
                 t0 = time.time()
                 proc.send_signal(signal.SIGTERM)
                 self.assertEqual(proc.wait(timeout=5), 0)

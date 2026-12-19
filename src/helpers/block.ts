@@ -15,7 +15,7 @@ export function parsePoolBlock(value: unknown): PoolBlockInfo | null {
 		tipHeight < 0 ||
 		typeof miningBlock !== 'number' ||
 		!Number.isSafeInteger(miningBlock) ||
-		miningBlock < 1
+		miningBlock !== tipHeight + 1
 	) {
 		return null
 	}

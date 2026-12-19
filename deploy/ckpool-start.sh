@@ -1,6 +1,6 @@
 #!/bin/sh
-# Export the compiled CKPool version, optionally wait briefly for Bitcoin Core IPC,
-# and supervise CKPool so it reloads ONLY when an explicit reload trigger is written.
+# Export the compiled CKPool version (when /www is writable), optionally wait briefly
+# for Bitcoin Core IPC, and supervise CKPool so it reloads ONLY on an explicit trigger.
 set -u
 binary=${CKPOOL_BINARY:-/app/bin/ckpool}
 output=${CKPOOL_VERSION_FILE:-/www/pool/version.json}
@@ -9,20 +9,32 @@ ipc_wait_max=${CKPOOL_IPC_WAIT_SECONDS:-30}
 version=$(LC_ALL=C grep -aoE 'ckpool/[0-9]+(\.[0-9]+){1,3}([+-][0-9A-Za-z.-]+)?' "$binary" 2>/dev/null | head -n 1)
 version=${version#ckpool/}
 
+# Append packaging revision (e.g. "4" -> "1.2.0-4") when set to digits and version has no suffix.
+rev=${CKPOOL_PACKAGING_REV:-}
+case "$rev" in
+    ''|*[!0-9]*) ;;
+    *)
+        case "$version" in
+            *[-+]*) ;;
+            ?*) version="${version}-${rev}" ;;
+        esac
+        ;;
+esac
+
 # Publish null if the binary no longer provides this identifier; never retain an old version.
 metadata=null
 if [ -n "$version" ] && [ "${#version}" -le 64 ]; then
     metadata=$(printf '{"software":"ckpool","version":"%s"}' "$version")
 fi
-if mkdir -p "$(dirname "$output")" && temporary=$(mktemp "${output}.XXXXXX"); then
+if mkdir -p "$(dirname "$output")" 2>/dev/null && temporary=$(mktemp "${output}.XXXXXX" 2>/dev/null); then
     if printf '%s\n' "$metadata" > "$temporary" && chmod 644 "$temporary"; then
-        mv -f "$temporary" "$output" || rm -f "$temporary"
+        mv -f "$temporary" "$output" 2>/dev/null || rm -f "$temporary"
     else
         rm -f "$temporary"
     fi
 fi
 
-# Find -c/--config path. If no config file is present (e.g. --help or stub tests), exec directly.
+# Find -c/--config path. If no config file is present (e.g. --help or standalone checks), exec directly.
 config_file=""
 prev=""
 for arg in "$@"; do
@@ -73,8 +85,23 @@ if [ "${APP_BITCOIN_IPC_ENABLED:-false}" = "true" ]; then
     fi
 fi
 
+# Only acknowledge a launch after this child has produced fresh pool statistics.
+# Share file identity, never configuration contents, with the dashboard.
+pool_dir=$(dirname "$output")
+applied="$pool_dir/.applied-config"
+status_file="$pool_dir/pool.status"
+config_revision() {
+    inode=$(stat -c '%i' "$config_file" 2>/dev/null) || return
+    modified=$(date -r "$config_file" +%s%N 2>/dev/null) || return
+    printf '%s:%s' "$inode" "$modified"
+}
+
 while true; do
     current_token=$(reload_token)
+    revision=$(config_revision)
+    previous_status=$(stat -c '%i:%y' "$status_file" 2>/dev/null || true)
+    acknowledged=0
+    rm -f "$applied" 2>/dev/null || true
     "$binary" "$@" &
     child_pid=$!
     reload=0
@@ -86,6 +113,19 @@ while true; do
         if [ "$stop_requested" -eq 1 ]; then
             break
         fi
+        if [ "$acknowledged" = 0 ] && [ -s "$status_file" ] && kill -0 "$child_pid" 2>/dev/null; then
+            current_status=$(stat -c '%i:%y' "$status_file" 2>/dev/null || true)
+            if [ -n "$revision" ] && [ -n "$current_status" ] && [ "$current_status" != "$previous_status" ] &&
+               [ "$revision" = "$(config_revision)" ]; then
+                if temporary=$(mktemp "$applied.XXXXXX" 2>/dev/null); then
+                    if printf '"%s"\n' "$revision" > "$temporary" && mv -f "$temporary" "$applied"; then
+                        acknowledged=1
+                    else
+                        rm -f "$temporary"
+                    fi
+                fi
+            fi
+        fi
         next_token=$(reload_token)
         if [ -n "$next_token" ] && [ "$next_token" != "$current_token" ]; then
             reload=1
@@ -95,6 +135,7 @@ while true; do
     done
     wait "$child_pid" 2>/dev/null
     status=$?
+    rm -f "$applied" 2>/dev/null || true
     if [ "$stop_requested" -eq 1 ]; then
         wait "$child_pid" 2>/dev/null || true
         exit 0

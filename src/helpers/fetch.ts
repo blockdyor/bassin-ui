@@ -20,7 +20,7 @@ export async function fetchPool(signal?: AbortSignal) {
   const response = await safeFetch('/pool/pool.status', signal);
   return parsePoolStatus(await response.text());
 }
-export async function fetchUsers(signal?: AbortSignal) {
+export async function fetchWorkerSnapshot(signal?: AbortSignal) {
   const response = await safeFetch(import.meta.env?.DEV ? '/users/users.status' : '/users/', signal);
   const usernames = parseUserList(await response.text());
   // Bound concurrent reads when a pool has many addresses, and tolerate single-file races.
@@ -40,5 +40,9 @@ export async function fetchUsers(signal?: AbortSignal) {
   if (usernames.length > 0 && users.length === 0) {
     throw firstError instanceof Error ? firstError : new Error('Unable to load worker data');
   }
-  return users;
+  return {users, missing: usernames.length - users.length};
+}
+
+export async function fetchUsers(signal?: AbortSignal) {
+  return (await fetchWorkerSnapshot(signal)).users;
 }

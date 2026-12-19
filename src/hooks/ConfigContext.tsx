@@ -1,6 +1,6 @@
 import {createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
-import {defaultConfig, parseConfig, validateConfig} from '@/helpers/config'
+import {defaultConfig, matchSavedPasswords, parseConfig, validateConfig} from '@/helpers/config'
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error'
 
@@ -36,6 +36,8 @@ function useConfigState() {
 	const [passwordsSet, setPasswordsSet] = useState<boolean[]>([])
 	const [saveState, setSaveState] = useState<SaveState>('idle')
 	const [saveError, setSaveError] = useState('')
+	const [revision, setRevision] = useState('')
+	const [restartRequested, setRestartRequested] = useState(false)
 	const [pendingRestart, setPendingRestart] = useState(false)
 	const [lastSavedAt, setLastSavedAt] = useState<number | null>(null)
 	const latestRawRef = useRef(raw)
@@ -92,6 +94,8 @@ function useConfigState() {
 			if (!res.ok) return false
 			const data = (await res.json()) as {
 				live?: boolean
+				revision?: string
+				pendingRestart?: boolean
 				config?: Record<string, unknown>
 				passwordsSet?: unknown
 			}
@@ -106,6 +110,9 @@ function useConfigState() {
 				writeSessionToken(candidateToken)
 			}
 			setPasswordsSet(Array.isArray(data.passwordsSet) ? data.passwordsSet.map(Boolean) : [])
+			setRevision(data.revision || '')
+			setPendingRestart(data.pendingRestart === true)
+			setRestartRequested(false)
 			setRaw(serialized)
 			setBaseline(serialized)
 			setSource('Running pool (/config/ckpool.conf)')
@@ -121,6 +128,30 @@ function useConfigState() {
 	useEffect(() => {
 		void loadLiveConfig(readSessionToken())
 	}, [loadLiveConfig])
+
+	// Only check the saved revision. Never replace edits while waiting for CKPool.
+	useEffect(() => {
+		if (!pendingRestart || !revision || !unlocked) return
+		const controller = new AbortController()
+		const poll = async () => {
+			try {
+				const response = await fetch('/api/config?status=1', {
+					cache: 'no-store', signal: controller.signal, headers: {Authorization: `Bearer ${token}`},
+				})
+				if (!response.ok) return
+				const status = await response.json()
+				if (!controller.signal.aborted && status.revision === revision && status.pendingRestart === false) {
+					setPendingRestart(false)
+					setRestartRequested(false)
+					scheduleSv2Refetch()
+				}
+			} catch {
+				// Keep the pending warning while the pool or the network is unavailable.
+			}
+		}
+		const timer = setInterval(poll, 10000)
+		return () => { clearInterval(timer); controller.abort() }
+	}, [pendingRestart, revision, unlocked, token, scheduleSv2Refetch])
 
 	const unlock = useCallback(
 		async (candidateToken: string) => {
@@ -165,7 +196,8 @@ function useConfigState() {
 			} catch {
 				return false
 			}
-			if (validateConfig(parsed, {passwordsSet}).length > 0) return false
+			const saved = matchSavedPasswords(parsed, parseConfig(baseline), passwordsSet)
+			if (validateConfig(parsed, {passwordsSet: saved}).length > 0) return false
 
 			setSaveState('saving')
 			setSaveError('')
@@ -176,17 +208,21 @@ function useConfigState() {
 				}
 				if (token) headers.Authorization = `Bearer ${token}`
 				if (restart) headers['X-Bassin-Restart'] = '1'
+				if (revision) headers['X-Bassin-Revision'] = revision
+				const restartOnly = restart && !!revision && snapshot === baseline
+				if (restartOnly) headers['X-Bassin-Restart-Only'] = '1'
 				const res = await fetch(restart ? '/api/config?restart=1' : '/api/config', {
 					method: 'PUT',
 					cache: 'no-store',
 					headers,
-					body: snapshot,
+					body: restartOnly ? '{}' : snapshot,
 				})
 				const data = (await res.json().catch(() => ({}))) as {
 					error?: string
 					passwordsSet?: unknown
 					savedAt?: number
 					restarted?: boolean
+					revision?: string
 				}
 				if (res.status === 401) {
 					setUnlocked(false)
@@ -205,13 +241,19 @@ function useConfigState() {
 				if (Array.isArray(data.passwordsSet)) {
 					setPasswordsSet(data.passwordsSet.map(Boolean))
 				}
-				if (latestRawRef.current === snapshot) {
-					setBaseline(snapshot)
+				if (data.revision) setRevision(data.revision)
+				// Remove newly entered credentials once stored. Preserve any newer edits.
+				if (Array.isArray(parsed.btcd)) {
+					for (const node of parsed.btcd) delete node.pass
 				}
+				const masked = JSON.stringify(parsed, null, 2)
+				setBaseline(masked)
+				setRaw(current => current === snapshot ? masked : current)
 				setSaveState('saved')
 				setLastSavedAt(typeof data.savedAt === 'number' ? data.savedAt : Date.now())
-				setPendingRestart(!restart)
-				if (restart) scheduleSv2Refetch()
+				setPendingRestart(true)
+				setRestartRequested(restart)
+				scheduleSv2Refetch()
 				return true
 			} catch {
 				setSaveState('error')
@@ -219,7 +261,7 @@ function useConfigState() {
 				return false
 			}
 		},
-		[live, unlocked, passwordsSet, token, scheduleSv2Refetch],
+		[live, unlocked, baseline, passwordsSet, revision, token, scheduleSv2Refetch],
 	)
 
 	useEffect(() => {
@@ -250,6 +292,7 @@ function useConfigState() {
 		saveState,
 		saveError,
 		pendingRestart,
+		restartRequested,
 		lastSavedAt,
 	}
 }

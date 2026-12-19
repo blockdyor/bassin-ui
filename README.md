@@ -2,6 +2,15 @@
 
 A CKPool mining adaptation of the actual [Umbrel Bitcoin UI](https://github.com/getumbrel/umbrel-bitcoin/tree/master/apps/ui). It uses upstream components, Tailwind styles, DM Sans/Outfit fonts, floating dock, geographic globe, charts, settings controls, and dialogs, recolored with Bassin’s water palette. See [upstream provenance and licenses](THIRD_PARTY_NOTICES.md).
 
+## Bassin 2.2.1
+
+- Settings keeps saved changes pending across reloads. A second tab with an outdated configuration must reload before saving. Save & Restart Pool asks for confirmation if workers are connected or the worker count is unavailable or stale.
+- A saved RPC password follows a unique combination of node address and username. Re-enter it after changing either field or when duplicate entries make the match ambiguous.
+- Insights shows the node’s estimated next block and sample age, hides estimates after three minutes, and flags incomplete worker data. Slow worker reads no longer hold up pool status.
+- The Settings footer scrolls into view on short screens.
+
+**Deployment.** Use this release with [docker-ckpool-solo v1.9.0-2](https://github.com/blockdyor/docker-ckpool-solo/tree/v1.9.0-2) or a compatible supervisor. After launch, the supervisor waits for a new pool status file update, then records the loaded configuration’s inode and nanosecond modification time in `/www/pool/.applied-config`. Both containers must see the same configuration file and shared statistics directory. Until the revision matches, configuration-dependent metadata is withheld and Settings displays a pending message. This can take one statistics interval after startup. No changes to existing Umbrel data or ports are required.
+
 ## Develop and verify
 
 Use Node.js 22.18+ and npm. The displayed Bassin release is defined by `BASSIN_VERSION` in `src/helpers/constants.ts`.
@@ -21,9 +30,9 @@ Development mode serves sample pool/user files with current timestamps and sampl
 ## Screens
 
 - **Home:** upstream globe panel and ring chart adapted to pool hashrate and accepted/rejected share difficulty. Five animated water columns compare CKPool’s 1-minute, 5-minute, 1-hour, 24-hour and 7-day averages on a shared, zero-based scale. The geographic globe supports dragging and shows one pulsing blue marker for the public address reported by your Bitcoin node.
-- **Insights:** worker count, round best share, best share ever, share rate, uptime, current block being mined (`/pool/block.json`), sampled hashrate history, share totals, Stratum V2 client/channel counters vs configured channel caps (when active), and a searchable/sortable worker table.
+- **Insights:** worker count, round best share, best share ever, share rate, uptime, estimated next block from the node (`/pool/block.json`), sampled hashrate history, share totals, Stratum V2 client/channel counters vs configured channel caps (when active), and a searchable/sortable worker table.
 - **Settings:** upstream settings layout with **Mining**, **Stratum V2**, **Bitcoin Node**, **Advanced**, and **Logs** tabs.
-  - **Authenticated Config API & strict allowlist:** When served by `bassin-server.py`, `GET`/`PUT /api/config` require a Bearer token (`BASSIN_CONFIG_TOKEN`, backed by Umbrel's per-app `APP_PASSWORD` with `deterministicPassword: true`) plus `X-Bassin-Config: 1`. Only allowlisted mining/node keys may be edited through the API; `donation`, `btcaddress`, `logdir`, `proxy`, `redirecturl`, and unknown keys are blocked, and SV2/IPC paths are confined to `/sv2/` and `/bitcoin/` (or `/run/bitcoind/`).
+  - **Authenticated Config API & strict allowlist:** When served by `bassin-server.py`, `GET`/`PUT /api/config` require a Bearer token (`BASSIN_CONFIG_TOKEN`, backed by Umbrel's per-app `APP_PASSWORD` with `deterministicPassword: true`). Writes also require `X-Bassin-Config: 1`. Only allowlisted mining/node keys may be edited through the API; `donation`, `btcaddress`, `logdir`, `proxy`, `redirecturl`, and unknown keys are blocked, and SV2/IPC paths are confined to `/sv2/` and `/bitcoin/` (or `/run/bitcoind/`).
   - **Explicit Save & gated CKPool reload:** Changes are never auto-saved mid-edit. Click **Save** to write `/config/ckpool.conf` (`0600`) without interrupting active miners/rentals, or **Save & Restart Pool** (with confirmation when workers are connected) to write `/config/.reload-trigger` and restart CKPool intentionally.
   - **Credential protection:** Stored Bitcoin RPC passwords are redacted by `GET /api/config` and automatically preserved on save unless explicitly replaced. Private Stratum V2 Noise keys live in `/sv2` (mounted only in CKPool, never in the web UI container).
   - **Backup / Static fallback:** Download backup remains available in live mode; when running as a static preview without `/api/config`, Settings falls back to local import/edit/export mode.
@@ -46,7 +55,7 @@ The Docker image runs as non-root `1000:1000` with `ENTRYPOINT ["python3", "-O",
 | `/pool/version.json` | Detected CKPool software version, published at pool startup |
 | `/pool/location.json` | Optional public Bitcoin node location metadata |
 | `/pool/sv2.json` | Public Stratum V2 status, channel caps, and Base58Check authority public key (never private keys) |
-| `/pool/block.json` | Current Bitcoin chain tip and block height being mined (via local node `getblockcount` RPC) |
+| `/pool/block.json` | Current Bitcoin chain tip and estimated next height (via local node `getblockcount` RPC) |
 | `/users/` | Directory index with relative user-file links |
 | `/users/<address>` | CKPool user/worker JSON |
 | `/ckpool.log` | CKPool text log, with suffix/span HTTP byte-range support |

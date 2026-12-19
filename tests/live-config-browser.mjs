@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
 import {randomBytes, randomInt} from 'node:crypto'
-import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -27,8 +27,8 @@ writeFileSync(
 	configPath,
 	JSON.stringify(
 		{
-			btcd: [{url: '10.21.21.8:8332', auth: 'umbrel', pass: 'top-secret-password', notify: true}],
-			zmqblock: 'tcp://10.21.21.8:28332',
+			btcd: [{url: '127.0.0.1:1', auth: 'umbrel', pass: 'top-secret-password', notify: true}],
+			zmqblock: 'tcp://127.0.0.1:28332',
 			ipcmining: '/bitcoin/node.sock',
 			btcsig: '/mined by Bassin on Umbrel/',
 			mindiff: 1,
@@ -51,6 +51,11 @@ writeFileSync(
 writeFileSync(join(wwwDir, 'pool/version.json'), JSON.stringify({software: 'ckpool', version: '1.2.0'}) + '\n')
 writeFileSync(join(wwwDir, 'ckpool.log'), '[2026-11-22 18:00:00.000] CKPool started\n')
 
+function acknowledge() {
+	const info = statSync(configPath, {bigint: true})
+	writeFileSync(join(wwwDir, 'pool/.applied-config'), JSON.stringify(`${info.ino}:${info.mtimeNs}`))
+}
+acknowledge()
 const port = randomInt(18080, 19080)
 const pythonBin = process.env.PYTHON || '/usr/bin/python3'
 const server = spawn(
@@ -93,10 +98,16 @@ try {
 		executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
 		args: ['--no-sandbox'],
 	})
-	const page = await browser.newPage({viewport: {width: 1280, height: 900}})
+	const context = await browser.newContext({viewport: {width: 1280, height: 900}})
+	const page = await context.newPage()
 	const pageErrors = []
 	page.on('pageerror', (e) => pageErrors.push(e.message))
-	page.on('dialog', (dialog) => dialog.accept())
+	const warnings = []
+	let accept = false
+	page.on('dialog', (dialog) => {
+		warnings.push(dialog.message())
+		return accept ? dialog.accept() : dialog.dismiss()
+	})
 
 	// 1. Settings starts locked (401) until unlocked with Bearer token.
 	await page.goto(`${baseUrl}/#/settings`, {waitUntil: 'networkidle'})
@@ -113,6 +124,13 @@ try {
 	await page.getByTestId('live-config-status').waitFor()
 	assert.match(await page.getByTestId('live-config-status').textContent(), /Live · Connected/)
 	assert.equal(await page.getByText('Before saving').count(), 0)
+
+	// An editor in another tab must not overwrite a newer save.
+	const second = await page.context().newPage()
+	await second.goto(`${baseUrl}/#/settings`, {waitUntil: 'networkidle'})
+	await second.getByLabel('Bassin config password').fill(sessionSecret)
+	await second.getByRole('button', {name: 'Unlock Settings'}).click()
+	await second.locator('#field-startdiff').fill('50')
 
 	// 2. Toggle Stratum V2 ON -> must NOT auto-save before explicit Save click!
 	await page.getByRole('tab', {name: 'Stratum V2'}).click()
@@ -135,6 +153,34 @@ try {
 	assert.equal(afterSave.btcd[0].pass, 'top-secret-password')
 	assert.equal(existsSync(triggerPath), false)
 
+	await second.getByRole('button', {name: 'Save', exact: true}).click()
+	await second.getByText(/Settings changed elsewhere/).waitFor({timeout: 5000})
+	assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).startdiff, 42)
+	await second.close()
+	const savedInode = statSync(configPath).ino
+	const sv2 = await (await fetch(baseUrl + '/pool/sv2.json')).json()
+	assert.equal(sv2.enabled, false)
+	assert.equal(sv2.pendingRestart, true)
+	await page.reload({waitUntil: 'networkidle'})
+	const restart = page.getByRole('button', {name: 'Save & Restart Pool'})
+	await page.getByText(/Saved to ckpool.conf/).first().waitFor()
+	assert.ok(await restart.isEnabled())
+	await restart.click()
+	assert.match(warnings.at(-1), /1 active worker/)
+	assert.equal(existsSync(triggerPath), false)
+
+	// A short landscape viewport must allow scrolling to the action buttons.
+	await page.setViewportSize({width: 844, height: 390})
+	await restart.scrollIntoViewIfNeeded()
+	await restart.click({trial: true, timeout: 5000})
+	await page.setViewportSize({width: 390, height: 844})
+	await page.route('**/pool/pool.status', (route) => route.fulfill({status: 503, body: 'unavailable'}))
+	await page.reload({waitUntil: 'networkidle'})
+	await restart.click()
+	assert.match(warnings.at(-1), /Worker count unavailable/)
+	assert.equal(existsSync(triggerPath), false)
+	accept = true
+
 	// 4. Explicit Save & Restart Pool triggers .reload-trigger (after confirming active workers).
 	await page.getByRole('button', {name: 'Save & Restart Pool'}).click()
 	await page.waitForFunction(
@@ -143,6 +189,21 @@ try {
 		{timeout: 5000},
 	)
 	assert.equal(existsSync(triggerPath), true)
+	assert.equal(statSync(configPath).ino, savedInode)
+	acknowledge()
+	await page.getByText('CKPool confirmed the saved configuration').waitFor({timeout: 16000})
+	assert.equal(await restart.isEnabled(), false)
+
+	// Changing RPC identity requires a replacement password, which clears on save.
+	await page.getByRole('tab', {name: 'Bitcoin Node'}).click()
+	await page.locator('#node-url').fill('127.0.0.1:2')
+	const save = page.getByRole('button', {name: 'Save', exact: true})
+	assert.equal(await save.isEnabled(), false)
+	await page.locator('#node-pass').fill('replacement-fixture')
+	await save.click()
+	await page.getByText(/Saved to ckpool.conf/).first().waitFor()
+	assert.equal(await page.locator('#node-pass').inputValue(), '')
+	assert.equal(JSON.parse(readFileSync(configPath, 'utf8')).btcd[0].pass, 'replacement-fixture')
 
 	// 5. Lock button clears session token and returns to auth gate.
 	await page.getByRole('button', {name: 'Lock'}).click()

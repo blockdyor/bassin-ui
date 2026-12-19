@@ -296,23 +296,27 @@ def mask_config(config):
     return masked, passwords_set
 
 
+def unique_nodes(nodes):
+    """Only unambiguous endpoint and username pairs can reuse stored credentials."""
+    result = {}
+    for node in nodes:
+        if isinstance(node, dict) and isinstance(node.get('url'), str) and isinstance(node.get('auth'), str):
+            key = (node['url'], node['auth'])
+            result[key] = None if key in result else node
+    return result
+
+
 def merge_passwords(incoming, existing):
-    """Preserve existing on-disk RPC passwords when the client leaves pass blank/omitted."""
     merged = dict(incoming)
     in_nodes = incoming.get('btcd')
     old_nodes = existing.get('btcd') if isinstance(existing, dict) else None
     if isinstance(in_nodes, list) and isinstance(old_nodes, list):
-        nodes = []
-        for i, node in enumerate(in_nodes):
-            if isinstance(node, dict):
-                copy = dict(node)
-                if not copy.get('pass') and i < len(old_nodes) and isinstance(old_nodes[i], dict):
-                    old_pass = old_nodes[i].get('pass')
-                    if isinstance(old_pass, str) and old_pass:
-                        copy['pass'] = old_pass
-                nodes.append(copy)
-            else:
-                nodes.append(node)
+        nodes = [dict(node) if isinstance(node, dict) else node for node in in_nodes]
+        stored = unique_nodes(old_nodes)
+        for key, node in unique_nodes(nodes).items():
+            previous = stored.get(key)
+            if node and previous and node.get('pass') in (None, '') and previous.get('pass'):
+                node['pass'] = previous['pass']
         merged['btcd'] = nodes
     return merged
 
@@ -371,24 +375,42 @@ class AppState:
         self.refresh_event = threading.Event()
         self.stop_event = threading.Event()
 
-    def refresh_sv2(self):
+    def config_status(self):
+        # The supervisor acknowledges a revision only after fresh pool statistics.
         try:
-            config = pool_location.read_json(self.config_file)
+            info = self.config_file.stat(follow_symlinks=False)
+            revision = f'{info.st_ino}:{info.st_mtime_ns}'
+        except OSError:
+            revision = None
+        try:
+            applied = pool_location.read_json(self.www_dir / 'pool/.applied-config')
         except (OSError, ValueError):
-            config = None
+            applied = None
+        return {'revision': revision, 'pendingRestart': not revision or applied != revision}
+
+    def active_config(self):
+        with self.config_lock:
+            if self.config_status()['pendingRestart']:
+                return None
+            try:
+                config = pool_location.read_json(self.config_file)
+            except (OSError, ValueError):
+                return None
+            return config if isinstance(config, dict) else None
+
+    def refresh_sv2(self):
+        config = self.active_config()
         sv2 = pool_location.resolve_sv2(config, self.log_file)
+        if config is None:
+            sv2['pendingRestart'] = True
         try:
             pool_location.publish(self.sv2_output, sv2)
         except OSError:
             pass
         return sv2
 
-    def refresh_block(self, config=None):
-        if config is None:
-            try:
-                config = pool_location.read_json(self.config_file)
-            except (OSError, ValueError):
-                config = None
+    def refresh_block(self):
+        config = self.active_config()
         block = pool_location.resolve_block(config) if isinstance(config, dict) else None
         try:
             pool_location.publish(self.block_output, block)
@@ -397,19 +419,9 @@ class AppState:
         return block
 
     def refresh_all(self):
-        config = None
-        try:
-            config = pool_location.read_json(self.config_file)
-            if not isinstance(config, dict):
-                raise ValueError('Invalid configuration')
-        except (OSError, ValueError):
-            config = None
-        sv2 = pool_location.resolve_sv2(config, self.log_file)
-        try:
-            pool_location.publish(self.sv2_output, sv2)
-        except OSError:
-            pass
-        self.refresh_block(config)
+        sv2 = self.refresh_sv2()
+        self.refresh_block()
+        config = self.active_config()
         location = None
         if config is not None:
             try:
@@ -427,32 +439,23 @@ class AppState:
         return sv2
 
     def background_loop(self):
+        next_full = next_block = next_key = 0
+        previous = None
         while not self.stop_event.is_set():
-            sv2 = self.refresh_all()
-            # Re-scan quickly after startup or config save so new SV2 pubkeys appear promptly.
-            if sv2['enabled'] and not sv2['authorityPubkey']:
-                for delay in (3, 5, 10):
-                    if self.stop_event.wait(delay):
-                        return
-                    sv2 = self.refresh_sv2()
-                    if sv2['authorityPubkey']:
-                        break
-            elapsed = 0
-            while elapsed < self.interval:
-                step = min(60, self.interval - elapsed)
-                if self.refresh_event.wait(step):
-                    self.refresh_event.clear()
-                    # Wait briefly for CKPool supervisor to reload and log any new SV2 authority pubkey.
-                    for delay in (2, 4, 6):
-                        if self.stop_event.wait(delay):
-                            return
-                        self.refresh_sv2()
-                    break
-                if self.stop_event.is_set():
-                    return
-                elapsed += step
-                if elapsed < self.interval:
-                    self.refresh_block()
+            now = time.monotonic()
+            status = self.config_status()
+            if now >= next_full or status != previous:
+                sv2 = self.refresh_all()
+                next_full, next_block, next_key = now + self.interval, now + 60, now + 5
+                previous = status
+            elif now >= next_block:
+                self.refresh_block()
+                next_block = now + 60
+            if now >= next_key and sv2['enabled'] and not sv2['authorityPubkey']:
+                sv2 = self.refresh_sv2()
+                next_key = now + 60
+            self.refresh_event.wait(5)
+            self.refresh_event.clear()
 
 
 def is_non_negative_num(value):
@@ -830,8 +833,12 @@ def make_handler(state):
                 except (OSError, ValueError):
                     self.send_json(HTTPStatus.NOT_FOUND, {'error': 'Configuration file not found.'})
                     return
+                status = state.config_status()
+                if parse_qs(urlsplit(self.path).query).get('status') == ['1']:
+                    self.send_json(HTTPStatus.OK, status)
+                    return
                 masked, passwords_set = mask_config(config)
-                self.send_json(HTTPStatus.OK, {'live': True, 'config': masked, 'passwordsSet': passwords_set})
+                self.send_json(HTTPStatus.OK, {'live': True, 'config': masked, 'passwordsSet': passwords_set, **status})
 
         def handle_save_config(self):
             parts = urlsplit(self.path)
@@ -872,6 +879,16 @@ def make_handler(state):
                     existing = pool_location.read_json(state.config_file)
                 except (OSError, ValueError):
                     existing = {}
+                expected = self.headers.get('X-Bassin-Revision')
+                restart_only = self.headers.get('X-Bassin-Restart-Only') == '1'
+                if (expected is not None and expected != state.config_status()['revision']) or (
+                    restart_only and (not restart or not expected)
+                ):
+                    self.send_json(HTTPStatus.CONFLICT, {'error': 'Settings changed elsewhere. Reload before saving or restarting.'})
+                    return
+                if restart_only:
+                    # Do not rewrite the saved configuration from a browser snapshot.
+                    incoming = existing
                 filtered, allow_errors = apply_allowed_edits(incoming, existing)
                 if allow_errors:
                     self.send_json(HTTPStatus.BAD_REQUEST, {'error': allow_errors[0], 'errors': allow_errors})
@@ -882,21 +899,23 @@ def make_handler(state):
                     self.send_json(HTTPStatus.BAD_REQUEST, {'error': errors[0], 'errors': errors})
                     return
                 try:
-                    write_config_atomic(state.config_file, merged)
+                    if not restart_only:
+                        write_config_atomic(state.config_file, merged)
                     if restart:
                         write_reload_trigger(state.config_file)
                 except OSError:
                     self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {'error': 'Failed to save configuration.'})
                     return
                 _, passwords_set = mask_config(merged)
+                status = state.config_status()
             state.refresh_sv2()
-            if restart:
-                state.refresh_event.set()
+            state.refresh_event.set()
             self.send_json(HTTPStatus.OK, {
                 'live': True,
                 'passwordsSet': [bool(flag) for flag in passwords_set],
                 'savedAt': int(time.time() * 1000),
                 'restarted': restart,
+                **status,
             })
 
         def handle_users_index(self):

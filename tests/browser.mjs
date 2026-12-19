@@ -26,7 +26,7 @@ try {
 	await page.goto(base)
 	await page.getByRole('heading', {name: 'Bassin', exact: true}).waitFor()
 	await page.getByText('Running', {exact: true}).waitFor()
-	await page.locator('header').getByText('Bassin v2.2.0', {exact: true}).first().waitFor()
+	await page.locator('header').getByText('Bassin v2.2.1', {exact: true}).first().waitFor()
 	await page.waitForTimeout(8000)
 	const geometry = await page.locator('[data-testid=home-hero]').boundingBox()
 	assert.equal(Math.round(geometry.width), 768)
@@ -168,6 +168,27 @@ try {
 		await statusPage.getByRole('button', {name: 'Retry', exact: true}).click()
 		await statusPage.getByText('The pool’s status file is out of date.', {exact: false}).waitFor()
 		assert.equal(await statusPage.getByText('Running', {exact: true}).count(), 0)
+		await statusPage.unroute('**/pool/pool.status')
+		// Hold one worker request open and verify the pool heartbeat arrives independently.
+		await statusPage.route(/\/users\/(users\.status)?$/, route =>
+			route.fulfill({body: '<a href="ok">ok</a><a href="slow">slow</a>'}))
+		const worker = await readFile(new URL('../src/demodata/users/1BitcoinEaterAddressDontSendf59kuE', import.meta.url), 'utf8')
+		await statusPage.route('**/users/ok', route => route.fulfill({body: worker}))
+		let releaseWorker
+		const delayed = new Promise(resolve => { releaseWorker = resolve })
+		await statusPage.route('**/users/slow', async route => {
+			await delayed
+			await route.fulfill({status: 503})
+		})
+		await statusPage.route('**/pool/block.json', route =>
+			route.fulfill({json: {tipHeight: 900000, miningBlock: 900001, updatedAt: Date.now() - 300000}}))
+		await statusPage.reload()
+		await statusPage.getByText('Running', {exact: true}).waitFor({timeout: 8000})
+		releaseWorker()
+		await statusPage.locator('a[href="#/insights"]').click()
+		await statusPage.getByText(/Partial worker data/).waitFor()
+		await statusPage.getByText('Incomplete', {exact: true}).waitFor()
+		assert.equal(await statusPage.getByText(/Next block from node/).count(), 0)
 		assert.deepEqual(errors, [])
 		console.log(
 			'PASS: upstream geometry/fonts/dock, connection dialog, workers, configuration validation/preservation/export, logs, 390px/320px layouts, error and stale states.',

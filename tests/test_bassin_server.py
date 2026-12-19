@@ -167,6 +167,53 @@ class BassinServerTest(unittest.TestCase):
         self.assertTrue(json.loads(body)['restarted'])
         self.assertTrue(trigger.exists())
 
+    def test_pending_until_supervisor_ack_and_stale_tabs_cannot_restart(self):
+        headers = self.auth_headers({'X-Bassin-Config': '1'})
+        marker = self.www_dir / 'pool/.applied-config'
+        original = self.state.config_status()['revision']
+        marker.write_text(json.dumps(original))
+        self.assertFalse(self.state.config_status()['pendingRestart'])
+        updated = {**self.initial_config, 'sv2url': ['0.0.0.0:3336']}
+        headers['X-Bassin-Revision'] = original
+        status, _, body = self.request('PUT', '/api/config', json.dumps(updated), headers)
+        self.assertEqual(status, 200)
+        saved = json.loads(body)['revision']
+        self.assertNotEqual(saved, original)
+        self.assertIsNone(self.state.active_config())
+        self.assertFalse(self.state.refresh_sv2()['enabled'])
+        self.assertTrue(self.state.refresh_sv2()['pendingRestart'])
+        status, _, body = self.request('GET', '/api/config?status=1', headers=headers)
+        self.assertEqual(json.loads(body), {'revision': saved, 'pendingRestart': True})
+        trigger = self.cfg_dir / '.reload-trigger'
+        headers['X-Bassin-Restart-Only'] = '1'
+        status, _, _ = self.request('PUT', '/api/config?restart=1', '{}', headers)
+        self.assertEqual(status, 409)
+        self.assertFalse(trigger.exists())
+        headers['X-Bassin-Revision'] = saved
+        status, _, _ = self.request('PUT', '/api/config?restart=1', '{}', headers)
+        self.assertEqual(status, 200)
+        self.assertTrue(trigger.exists())
+        self.assertTrue(self.state.config_status()['pendingRestart'])
+        self.assertEqual(self.state.config_status()['revision'], saved)
+        marker.write_text(json.dumps(saved))
+        self.assertFalse(self.state.config_status()['pendingRestart'])
+        self.assertTrue(self.state.refresh_sv2()['enabled'])
+
+    def test_passwords_follow_unique_node_identities(self):
+        first = self.initial_config['btcd'][0]
+        second = dict(first, url='node2:8332', auth='backup', **{'pass': 'second-password'})
+        existing = {'btcd': [first, second]}
+        a, b = bassin_server.mask_config(existing)[0]['btcd']
+        def merge(nodes):
+            return bassin_server.merge_passwords({'btcd': nodes}, existing)['btcd']
+        self.assertEqual(merge([b, a]), [second, first])
+        self.assertEqual(merge([b]), [second])
+        for changed in [dict(a, url='new:8332'), dict(a, auth='other')]:
+            self.assertNotIn('pass', merge([changed])[0])
+        self.assertEqual(merge([b, b]), [b, b])
+        existing['btcd'].append(first)
+        self.assertNotIn('pass', merge([a])[0])
+
     def test_allowlist_blocks_donation_btcaddress_logdir_and_unconfined_paths(self):
         status, _, body = self.request('GET', '/api/config', headers=self.auth_headers())
         self.assertEqual(status, 200)

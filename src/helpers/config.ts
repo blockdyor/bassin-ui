@@ -66,6 +66,27 @@ function validateUrlField(value: unknown, allowOptionalPort = false): boolean {
   return value.every(url => validHostPort(url, false, allowOptionalPort));
 }
 
+// Only reuse a password for an unambiguous, unchanged RPC identity.
+export function matchSavedPasswords(config: Config, baseline: Config, saved: boolean[]): boolean[] {
+  if (!Array.isArray(config.btcd) || !Array.isArray(baseline.btcd)) return [];
+  const identity = (node: unknown) => {
+    const {url, auth} = (node ?? {}) as Config;
+    return typeof url === 'string' && typeof auth === 'string' ? JSON.stringify([url, auth]) : '';
+  };
+  const unique = (keys: string[]) => {
+    const indices = new Map<string, number>();
+    keys.forEach((key, index) => indices.set(key, indices.has(key) ? -1 : index));
+    return indices;
+  };
+  const original = unique(baseline.btcd.map(identity));
+  const keys = config.btcd.map(identity);
+  const current = unique(keys);
+  return keys.map((key, i) => {
+    const index = original.get(key) ?? -1;
+    return !!key && index >= 0 && current.get(key) === i && saved[index] === true;
+  });
+}
+
 export type ValidateConfigOptions = {
   passwordsSet?: boolean[];
 };

@@ -13,7 +13,7 @@ import FadeScrollArea from '@/components/shared/FadeScrollArea'
 import InfoDialog from '@/components/shared/InfoDialog'
 import {useConfig} from '@/hooks/ConfigContext'
 import {usePoolData} from '@/hooks/PoolContext'
-import {normalizeUrlList, parseConfig, validateConfig, type Config} from '@/helpers/config'
+import {matchSavedPasswords, normalizeUrlList, parseConfig, validateConfig, type Config} from '@/helpers/config'
 import {download} from '@/helpers/display'
 import InputField from './InputField'
 import BitcoinNodeSettings from './BitcoinNodeSettings'
@@ -183,12 +183,13 @@ export default function SettingsPage() {
 		lock,
 		discard,
 		save,
-		passwordsSet,
+		passwordsSet: storedPasswords,
 		saveState,
 		saveError,
 		pendingRestart,
+		restartRequested,
 	} = useConfig()
-	const {pool} = usePoolData()
+	const {pool, stale, loading, error} = usePoolData()
 	const [params, setParams] = useSearchParams()
 	const tab = tabs.some((t) => t.value === params.get('tab')) ? params.get('tab')! : 'mining'
 	const [query, setQuery] = useState('')
@@ -209,6 +210,7 @@ export default function SettingsPage() {
 	} catch {
 		baselineConfig = {}
 	}
+	const passwordsSet = matchSavedPasswords(config, baselineConfig, storedPasswords)
 	const errors = parseError ? [parseError] : validateConfig(config, {passwordsSet})
 	function patch(updates: Record<string, unknown>) {
 		const next = {...config}
@@ -323,12 +325,12 @@ export default function SettingsPage() {
 		}
 	}
 	async function handleSave(restart: boolean) {
-		if (restart && pool && pool.Workers > 0) {
-			const count = pool.Workers
-			const ok = window.confirm(
-				`Saving & restarting CKPool will briefly disconnect ${count} active worker${count === 1 ? '' : 's'}. Continue?`,
-			)
-			if (!ok) return
+		if (restart) {
+			const count = !pool || loading || stale || error ? null : pool.Workers
+			const warning = count === null
+				? 'Worker count unavailable. Restarting CKPool may disconnect active miners. Continue?'
+				: `Restarting CKPool will briefly disconnect ${count} active worker${count === 1 ? '' : 's'}. Continue?`
+			if (count !== 0 && !window.confirm(warning)) return
 		}
 		const ok = await save({restart})
 		if (ok) {
@@ -395,7 +397,7 @@ export default function SettingsPage() {
 						<FadeScrollArea className='w-full'>
 							<TabsList className='relative flex bg-transparent rounded-none h-auto p-0 gap-1 z-10 w-max'>
 								{tabs.map((item) => (
-									<TabsTrigger key={item.value} value={item.value} className='bassin-tab'>
+									<TabsTrigger key={item.value} value={item.value} className='bassin-tab max-sm:!px-1 max-sm:!text-[11px]'>
 										{item.label}
 									</TabsTrigger>
 								))}
@@ -567,12 +569,14 @@ export default function SettingsPage() {
 														) : pendingRestart ? (
 															<>
 																<CheckCircle2 className='size-3.5 text-amber-200' />
-																Saved to ckpool.conf · Click Save &amp; Restart Pool when ready to apply
+																{restartRequested
+																	? 'CKPool restart triggered · Waiting for fresh pool statistics'
+																	: 'Saved to ckpool.conf · Awaiting pool confirmation. Restart when ready to apply.'}
 															</>
 														) : saveState === 'saved' ? (
 															<>
 																<CheckCircle2 className='size-3.5 text-emerald-300' />
-																Saved &amp; CKPool restart triggered
+																CKPool confirmed the saved configuration
 															</>
 														) : (
 															<>

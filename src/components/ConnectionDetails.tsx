@@ -142,7 +142,11 @@ export default function ConnectionDetails() {
 							</p>
 						</TabsContent>
 						<TabsContent value='stratum-v2' className='mt-4 min-h-[310px] space-y-4'>
-							{sv2 && !sv2.enabled && (
+							{sv2?.pendingRestart ? (
+								<p role='status' className='text-xs text-amber-200 bg-amber-400/10 rounded-lg p-3'>
+									Waiting for CKPool to confirm the saved configuration. Check Settings before connecting.
+								</p>
+							) : sv2 && !sv2.enabled && (
 								<p role='status' className='text-xs text-amber-200 bg-amber-400/10 rounded-lg p-3'>
 									Stratum V2 is disabled. Enable it in Settings → Stratum V2 and click Save &amp; Restart Pool.
 								</p>
@@ -163,21 +167,21 @@ export default function ConnectionDetails() {
 										</div>
 									) : (
 										<div className='mx-auto w-[196px] h-[196px] p-4 rounded-md bg-white/5 flex items-center justify-center text-center text-xs text-white/55'>
-											{sv2?.enabled
+											{sv2?.pendingRestart ? 'Waiting for pool confirmation.' : sv2?.enabled
 												? 'Waiting for CKPool to log its SV2 authority key.'
 												: 'Enable Stratum V2 in Settings to generate your authority key.'}
 										</div>
 									)}
 								</div>
 								<div className='divide-y divide-white/6 overflow-hidden rounded-xl w-full h-fit bg-gradient-to-b from-[#18262e] to-[#0b1319]'>
-									<Field label='SV2 URL' value={sv2Uri} />
+									{sv2?.authorityPubkey && <Field label='SV2 URL' value={sv2Uri} />}
 									<Field label='Host' value={host} />
 									<Field label='Port' value={String(BASSIN_SV2_PORT)} />
 									<Field
 										label='Authority Key'
 										value={sv2?.authorityPubkey ?? 'Check Settings → Logs after enabling SV2'}
 									/>
-									{sv2?.jdEnabled && <Field label='JD URL' value={sv2JdUri} />}
+									{sv2?.jdEnabled && sv2.authorityPubkey && <Field label='JD URL' value={sv2JdUri} />}
 								</div>
 							</div>
 							<p className='text-white/60 text-[13px]'>

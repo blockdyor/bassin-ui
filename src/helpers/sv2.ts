@@ -1,4 +1,5 @@
 export interface PoolSv2Info {
+	pendingRestart?: boolean
 	enabled: boolean
 	jdEnabled: boolean
 	sv2Urls: string[]
@@ -49,6 +50,7 @@ export function parsePoolSv2(value: unknown): PoolSv2Info | null {
 		authorityPubkey,
 		ephemeralKeys: data.ephemeralKeys === true,
 	}
+	if (data.pendingRestart === true) result.pendingRestart = true
 	if (data.maxChannels !== undefined) {
 		const maxChannels = parsePositiveInt(data.maxChannels)
 		if (maxChannels === null) return null

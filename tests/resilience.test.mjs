@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {abbreviateNumberPlain, parseHashrate} from '../src/helpers/convert.ts'
 import {hashrate} from '../src/helpers/display.ts'
-import {fetchUsers} from '../src/helpers/fetch.ts'
+import {fetchUsers, fetchWorkerSnapshot} from '../src/helpers/fetch.ts'
 import {fetchLog} from '../src/helpers/logs.ts'
 import {parseUser} from '../src/helpers/status.ts'
 
@@ -107,6 +107,7 @@ test('fetchUsers keeps valid users when one listed file disappears or fails, and
 		}
 		const users = await fetchUsers(new AbortController().signal)
 		assert.equal(users.length, 1)
+		assert.equal((await fetchWorkerSnapshot()).missing, 1)
 		assert.equal(users[0].username, 'bc1qvalid')
 
 		globalThis.fetch = async (url) => {

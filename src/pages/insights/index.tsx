@@ -40,12 +40,13 @@ function workerDisplayName(workername: string): string {
 	return workername.slice(dot + 1) || workername
 }
 export default function InsightsPage() {
-	const {pool, users, chart, usersError, loading} = usePoolData()
+	const {pool, users, chart, usersError, usersLoading, missingUsers} = usePoolData()
 	const {data: sv2} = usePoolSv2()
 	const {data: block} = usePoolBlock()
 	const sv2MaxChannels = sv2?.maxChannels ?? SV2_DEFAULT_MAX_CHANNELS
 	const sv2MaxSource = sv2?.maxSourceChannels ?? Math.max(Math.floor(sv2MaxChannels / 8), SV2_DEFAULT_MIN_SOURCE_CHANNELS)
 	const [now, setNow] = useState(Date.now())
+	const blockAge = block?.updatedAt ? Math.floor((now - block.updatedAt) / 1000) : null
 	const [query, setQuery] = useState('')
 	const [sort, setSort] = useState('hashrate')
 	useEffect(() => {
@@ -68,9 +69,9 @@ export default function InsightsPage() {
 			<PoolNotice />
 			<div className='flex items-center justify-between gap-4 flex-wrap -mb-6 text-xs text-white/70 tabular-nums'>
 				<div>
-					{block && (
-						<span aria-label='Mining block'>
-							Mining block <span className='text-[#76d9f5] font-medium'>#{block.miningBlock.toLocaleString()}</span>
+					{block && blockAge !== null && blockAge >= -5 && blockAge < 180 && (
+						<span aria-label='Next block estimated from Bitcoin node'>
+							Next block from node <span className='text-[#76d9f5] font-medium'>#{block.miningBlock.toLocaleString()}</span> · {Math.max(0, blockAge)}s ago
 						</span>
 					)}
 				</div>
@@ -92,7 +93,7 @@ export default function InsightsPage() {
 					/>
 					<Stat
 						label='Best Share Ever'
-						value={number(bestShareEver(users))}
+						value={missingUsers ? 'Incomplete' : number(bestShareEver(users))}
 						description={
 							'Highest best-ever difficulty across saved miner records. It survives restarts while those records are kept; deleted records can remove history.' +
 							(usersError ? ' Showing the last received records.' : '')
@@ -195,10 +196,10 @@ export default function InsightsPage() {
 								['SV2 clients', pool?.sv2 ? pool.sv2.clients : 0],
 								[
 									'SV2 channels',
-									`${(pool?.sv2 ? pool.sv2.channels : 0).toLocaleString()} / ${sv2MaxChannels.toLocaleString()}`,
+									`${(pool?.sv2 ? pool.sv2.channels : 0).toLocaleString()} / ${sv2?.pendingRestart ? '—' : sv2MaxChannels.toLocaleString()}`,
 								],
-								['Per-source cap', sv2MaxSource.toLocaleString()],
-								['Job Declaration', pool?.sv2jd || sv2?.jdEnabled ? 'Enabled' : 'Disabled'],
+								['Per-source cap', sv2?.pendingRestart ? '—' : sv2MaxSource.toLocaleString()],
+								['Job Declaration', sv2?.pendingRestart ? '—' : pool?.sv2jd || sv2?.jdEnabled ? 'Enabled' : 'Disabled'],
 								...(pool?.sv2jd || (pool?.sv2?.jdclients ?? 0) > 0
 									? [['JD clients', pool?.sv2 ? pool.sv2.jdclients : 0]]
 									: []),
@@ -247,13 +248,18 @@ export default function InsightsPage() {
 					</div>
 				</CardHeader>
 				<CardContent>
+					{missingUsers > 0 && (
+						<p role='status' className='mb-4 text-xs text-amber-200'>
+							Partial worker data · {missingUsers} unavailable address {missingUsers === 1 ? 'file' : 'files'}.
+						</p>
+					)}
 					{usersError && (
 						<p role='status' className='mb-4 text-xs text-amber-200'>
 							Worker data could not be refreshed.{' '}
 							{users.length ? 'Showing the last received workers.' : 'Check the pool’s users directory.'}
 						</p>
 					)}
-					{loading ? (
+					{usersLoading ? (
 						<p className='text-sm text-white/50 py-10 text-center'>Loading workers…</p>
 					) : !workers.length ? (
 						<p className='text-sm text-white/50 py-10 text-center'>

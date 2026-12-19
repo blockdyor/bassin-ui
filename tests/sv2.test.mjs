@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {parsePoolBlock} from '../src/helpers/block.ts'
-import {defaultConfig, normalizeUrlList, validateConfig} from '../src/helpers/config.ts'
+import {defaultConfig, matchSavedPasswords, normalizeUrlList, validateConfig} from '../src/helpers/config.ts'
 import {parsePoolStatus} from '../src/helpers/status.ts'
 import {formatSv2Url, parsePoolSv2} from '../src/helpers/sv2.ts'
 
@@ -139,5 +139,17 @@ test('parsePoolBlock validates tipHeight and miningBlock metadata', () => {
 	assert.deepEqual(parsePoolBlock({tipHeight: 0, miningBlock: 1}), {tipHeight: 0, miningBlock: 1})
 	assert.equal(parsePoolBlock({tipHeight: -1, miningBlock: 1}), null)
 	assert.equal(parsePoolBlock({tipHeight: 100, miningBlock: 0}), null)
+	assert.equal(parsePoolBlock({tipHeight: 100, miningBlock: 105}), null)
 	assert.equal(parsePoolBlock(null), null)
+})
+
+test('saved passwords require a unique match even if nodes are reordered', () => {
+	const a = {url: 'node1:8332', auth: 'user'}
+	const b = {url: 'node2:8332', auth: 'user'}
+	const stored = {btcd: [a, b]}
+	const flags = (btcd) => matchSavedPasswords({btcd}, stored, [true, false])
+	assert.deepEqual(flags([b, a]), [false, true])
+	assert.deepEqual(flags([{...a, url: 'new:8332'}, {...a, auth: 'other'}]), [false, false])
+	assert.deepEqual(flags([a, a]), [false, false])
+	assert.deepEqual(flags([null, 'bad']), [false, false])
 })
